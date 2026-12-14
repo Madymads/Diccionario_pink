@@ -72,6 +72,10 @@ button {
   color:var(--ink);
   font-weight:bold;
 }
+.search button:disabled {
+  opacity:.6;
+  cursor:wait;
+}
 .pages {
   display:grid;
   grid-template-columns:1fr 1fr;
@@ -188,7 +192,7 @@ button {
     <input id="query" type="text"
       placeholder="Escribe una palabra..."
       autocomplete="off" required>
-    <button type="submit">Buscar</button>
+    <button type="submit" id="searchButton">Buscar</button>
   </form>
 
   <div class="pages">
@@ -236,122 +240,112 @@ async function getJSON(url) {
   return await response.json();
 }
 
+// Traducción con dos servicios de respaldo.
 async function translate(text, from, to) {
-  const url =
-    "https://api.mymemory.translated.net/get?q=" +
-    encodeURIComponent(text) +
-    "&langpair=" + from + "|" + to;
+  const original = text.trim();
 
-  const data = await getJSON(url);
-  const result = data?.responseData?.translatedText;
+  // Primer servicio
+  try {
+    const url =
+      "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" +
+      from + "&tl=" + to + "&dt=t&q=" +
+      encodeURIComponent(original);
 
-  if (!result || data.responseStatus !== 200) {
-    throw new Error("No se pudo traducir el texto.");
+    const data = await getJSON(url);
+    const result = data?.[0]
+      ?.map(part => part[0] || "")
+      .join("")
+      .trim();
+
+    if (result && result.toLowerCase() !== original.toLowerCase()) {
+      return result;
+    }
+
+    if (result && from === to) return result;
+  } catch (error) {
+    console.warn("Primer servicio de traducción no disponible.");
   }
 
-  // Evita devolver mensajes de error como si fueran traducciones.
-  if (/MYMEMORY WARNING|PLEASE SELECT/i.test(result)) {
-    throw new Error("Traducción no disponible.");
+  // Segundo servicio
+  try {
+    const url =
+      "https://api.mymemory.translated.net/get?q=" +
+      encodeURIComponent(original) +
+      "&langpair=" + from + "|" + to;
+
+    const data = await getJSON(url);
+    const result = data?.responseData?.translatedText?.trim();
+
+    if (
+      result &&
+      data.responseStatus === 200 &&
+      !/MYMEMORY WARNING|PLEASE SELECT/i.test(result) &&
+      result.toLowerCase() !== original.toLowerCase()
+    ) {
+      return result;
+    }
+  } catch (error) {
+    console.warn("Segundo servicio de traducción no disponible.");
   }
 
-  return result;
+  throw new Error("No se pudo obtener una traducción fiable.");
 }
 
-async function getDictionaryEntry(word, language) {
+async function getDictionaryEntry(word) {
   const url =
-    "https://api.dictionaryapi.dev/api/v2/entries/" +
-    language + "/" + encodeURIComponent(word);
+    "https://api.dictionaryapi.dev/api/v2/entries/en/" +
+    encodeURIComponent(word);
 
   const data = await getJSON(url);
   return Array.isArray(data) ? data : null;
 }
 
-function getMeanings(data) {
-  const meanings = [];
+function getFirstDefinition(entry) {
+  for (const item of entry || []) {
+    for (const meaning of item.meanings || []) {
+      const definition = meaning.definitions?.find(d => d.definition);
 
-  (data || []).forEach(entry => {
-    (entry.meanings || []).forEach(meaning => {
-      const definitions = (meaning.definitions || [])
-        .filter(item => item.definition)
-        .map(item => ({
-          definition:item.definition,
-          example:item.example || ""
-        }));
-
-      if (definitions.length) {
-        meanings.push({
-          partOfSpeech:meaning.partOfSpeech || "",
-          definitions,
-          synonyms:meaning.synonyms || []
-        });
+      if (definition) {
+        return {
+          partOfSpeech: meaning.partOfSpeech || "",
+          definition: definition.definition,
+          example: definition.example || "",
+          synonyms: [
+            ...(definition.synonyms || []),
+            ...(meaning.synonyms || [])
+          ]
+        };
       }
-    });
-  });
-
-  return meanings;
-}
-
-function mapPOS(pos) {
-  const value = (pos || "").toLowerCase();
-
-  if (value.includes("noun") || value.includes("sustantivo")) return "n";
-  if (value.includes("verb") || value.includes("verbo")) return "v";
-  if (value.includes("adjective") || value.includes("adjetivo")) return "adj";
-  if (value.includes("adverb") || value.includes("adverbio")) return "adv";
+    }
+  }
 
   return null;
 }
 
-async function getVerifiedSynonyms(word, meanings) {
-  // Solo consultamos una relación léxica de sinonimia,
-  // no palabras simplemente asociadas con el término.
-  const url =
-    "https://api.datamuse.com/words?rel_syn=" +
-    encodeURIComponent(word) + "&md=p&max=30";
+// Sinónimos extraídos de la misma acepción que se muestra.
+function getVerifiedSynonyms(entry) {
+  const first = getFirstDefinition(entry);
+  if (!first) return [];
 
-  const results = await getJSON(url);
-  if (!Array.isArray(results)) return [];
+  const original = entry[0]?.word?.toLowerCase();
 
-  const allowedPOS = new Set(
-    meanings.map(m => mapPOS(m.partOfSpeech)).filter(Boolean)
-  );
-
-  const candidates = results.filter(item => {
-    if (!item.word || item.word.toLowerCase() === word.toLowerCase()) {
-      return false;
-    }
-
-    // Exigimos coincidencia de categoría gramatical.
-    const tags = item.tags || [];
-    const candidatePOS = tags.filter(tag =>
-      ["n","v","adj","adv"].includes(tag)
-    );
-
-    if (allowedPOS.size && candidatePOS.length) {
-      return candidatePOS.some(pos => allowedPOS.has(pos));
-    }
-
-    // Si no hay información gramatical suficiente,
-    // no mostramos el candidato.
-    return false;
-  });
-
-  // Verificamos que cada candidato tenga entrada propia
-  // en el diccionario inglés.
-  const verified = await Promise.all(
-    candidates.slice(0,20).map(async item => {
-      const entry = await getDictionaryEntry(item.word, "en");
-      return entry ? item.word : null;
-    })
-  );
-
-  return [...new Set(verified.filter(Boolean))].slice(0,8);
+  return [...new Set(
+    first.synonyms
+      .filter(word =>
+        typeof word === "string" &&
+        word.trim() &&
+        word.toLowerCase() !== original
+      )
+      .map(word => word.trim())
+  )].slice(0, 8);
 }
 
 function addText(parent, tag, text, className) {
   const element = document.createElement(tag);
   element.textContent = text;
+
   if (className) element.className = className;
+
   parent.appendChild(element);
   return element;
 }
@@ -367,13 +361,17 @@ function renderTab() {
 
     const es = addText(panel, "div", "", "definition");
     addText(es, "strong", "Español");
-    es.appendChild(document.createTextNode(currentEntry.definitionEs));
+    es.appendChild(
+      document.createTextNode(currentEntry.definitionEs)
+    );
 
-    const divider = addText(panel, "div", "", "line");
+    addText(panel, "div", "", "line");
 
     const en = addText(panel, "div", "", "definition");
     addText(en, "strong", "English");
-    en.appendChild(document.createTextNode(currentEntry.definitionEn));
+    en.appendChild(
+      document.createTextNode(currentEntry.definitionEn)
+    );
   }
 
   if (currentTab === "examples") {
@@ -394,7 +392,7 @@ function renderTab() {
     addText(panel, "h4", "SINÓNIMOS");
 
     if (!currentEntry.synonyms.length) {
-      addText(panel, "p", "No se encontraron sinónimos fiables.");
+      addText(panel, "p", "No se encontraron sinónimos fiables para esta acepción.");
     }
 
     currentEntry.synonyms.forEach(word => {
@@ -419,6 +417,7 @@ async function searchWord(raw) {
   const thisSearch = ++searchNumber;
 
   $("status").textContent = "Buscando...";
+  $("searchButton").disabled = true;
   $("searchedWord").textContent = input;
   $("spanishWord").textContent = "…";
   $("englishWord").textContent = "…";
@@ -427,100 +426,98 @@ async function searchWord(raw) {
   currentEntry = null;
 
   try {
-    // Consultamos ambas lenguas para evitar asumir
-    // que todas las búsquedas son palabras inglesas.
-    const [spanishData, englishData] = await Promise.all([
-      getDictionaryEntry(input, "es"),
-      getDictionaryEntry(input, "en")
-    ]);
-
-    if (thisSearch !== searchNumber) return;
-
-    let sourceLanguage;
     let englishWord;
     let spanishWord;
     let englishEntry;
 
-    if (spanishData) {
-      sourceLanguage = "es";
-      spanishWord = input;
+    // Primero comprobamos si la palabra existe en inglés.
+    const directEnglishEntry = await getDictionaryEntry(input);
 
-      // Traducimos al inglés y comprobamos que exista
-      // una entrada real en el diccionario inglés.
-      englishWord = await translate(input, "es", "en");
-      englishEntry = await getDictionaryEntry(englishWord, "en");
+    if (thisSearch !== searchNumber) return;
 
-      if (!englishEntry) {
-        throw new Error("No encontramos una entrada inglesa fiable.");
-      }
+    if (directEnglishEntry) {
+      // La palabra encontrada es inglesa.
+      englishWord = directEnglishEntry[0].word || input;
+      englishEntry = directEnglishEntry;
 
-    } else if (englishData) {
-      sourceLanguage = "en";
-      englishWord = input;
-      englishEntry = englishData;
       spanishWord = await translate(input, "en", "es");
 
     } else {
-      // Si no está en ninguno de los diccionarios,
-      // intentamos la traducción española y validamos el inglés.
-      const possibleEnglish = await translate(input, "es", "en");
-      const possibleEntry = await getDictionaryEntry(possibleEnglish, "en");
+      // Si no existe en inglés, intentamos tratarla como española.
+      spanishWord = input;
+      englishWord = await translate(input, "es", "en");
 
-      if (!possibleEntry) {
-        throw new Error("No encontramos una palabra verificable.");
+      englishEntry = await getDictionaryEntry(englishWord);
+
+      // Si la traducción tiene varias palabras, probamos
+      // una versión normalizada antes de descartarla.
+      if (!englishEntry && englishWord.includes(" ")) {
+        const firstWord = englishWord.split(/\s+/)[0];
+        const alternative = await getDictionaryEntry(firstWord);
+
+        if (alternative) {
+          englishWord = firstWord;
+          englishEntry = alternative;
+        }
       }
 
-      sourceLanguage = "es";
-      spanishWord = input;
-      englishWord = possibleEnglish;
-      englishEntry = possibleEntry;
+      if (!englishEntry) {
+        throw new Error("No encontramos una entrada inglesa verificable.");
+      }
     }
 
     if (thisSearch !== searchNumber) return;
 
-    const meanings = getMeanings(englishEntry);
+    const firstDefinition = getFirstDefinition(englishEntry);
 
-    if (!meanings.length) {
+    if (!firstDefinition) {
       throw new Error("No hay definiciones disponibles.");
     }
 
-    // Conservamos la primera definición completa en inglés
-    // y traducimos esa misma definición al español.
-    const definitionEn = meanings[0].definitions[0].definition;
+    // Traducimos la definición inglesa al español.
+    const definitionEn = firstDefinition.definition;
     const definitionEs = await translate(definitionEn, "en", "es");
 
-    // Los ejemplos proceden de las definiciones inglesas.
-    const rawExamples = meanings
-      .flatMap(m => m.definitions)
-      .filter(item => item.example)
-      .slice(0,4);
+    if (thisSearch !== searchNumber) return;
+
+    // Ejemplos procedentes de la entrada inglesa.
+    const rawExamples = [];
+
+    (englishEntry || []).forEach(entry => {
+      (entry.meanings || []).forEach(meaning => {
+        (meaning.definitions || []).forEach(definition => {
+          if (definition.example) {
+            rawExamples.push(definition.example);
+          }
+        });
+      });
+    });
+
+    const uniqueExamples = [...new Set(rawExamples)].slice(0, 4);
 
     const examples = await Promise.all(
-      rawExamples.map(async item => {
+      uniqueExamples.map(async example => {
         try {
           return {
-            original:item.example,
-            translation:await translate(item.example, "en", "es")
+            original: example,
+            translation: await translate(example, "en", "es")
           };
         } catch {
           return {
-            original:item.example,
-            translation:"Traducción no disponible."
+            original: example,
+            translation: "Traducción no disponible."
           };
         }
       })
     );
 
-    const synonyms = await getVerifiedSynonyms(
-      englishWord,
-      meanings
-    );
-
     if (thisSearch !== searchNumber) return;
 
+    const synonyms = getVerifiedSynonyms(englishEntry);
+
     currentEntry = {
-      spanish:spanishWord,
-      english:englishWord,
+      spanish: spanishWord,
+      english: englishWord,
       definitionEs,
       definitionEn,
       synonyms,
@@ -546,6 +543,11 @@ async function searchWord(raw) {
 
     $("status").textContent =
       error.message || "No se pudo completar la búsqueda.";
+
+  } finally {
+    if (thisSearch === searchNumber) {
+      $("searchButton").disabled = false;
+    }
   }
 }
 
@@ -564,3 +566,4 @@ $("searchForm").addEventListener("submit", event => {
 </script>
 </body>
 </html>
+
