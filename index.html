@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pink Dictionary</title>
+<style>
+:root {
+  --pink:#FFBFD3;
+  --soft:#FEDAE5;
+  --pale:#FEEBF1;
+  --ink:#914564;
+  --muted:#B87591;
+  --white:#FFF9FB;
+}
+* { box-sizing:border-box; }
+body {
+  margin:0;
+  padding:12px;
+  background:var(--pale);
+  font-family:Georgia,serif;
+  color:var(--ink);
+}
+.widget {
+  width:100%;
+  max-width:720px;
+  margin:auto;
+  padding:13px;
+  background:var(--pale);
+  border:1px solid #f5c9d8;
+  border-radius:17px;
+}
+.top {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:12px;
+  font-family:Arial,sans-serif;
+  font-size:11px;
+  letter-spacing:1px;
+  color:#A65376;
+}
+.search {
+  display:flex;
+  gap:7px;
+  padding:7px;
+  background:white;
+  border:1px solid #f3c8d7;
+  border-radius:12px;
+  margin-bottom:12px;
+}
+.search input {
+  min-width:0;
+  flex:1;
+  border:0;
+  outline:0;
+  padding:8px;
+  font-size:14px;
+  color:var(--ink);
+  background:transparent;
+}
+button {
+  font-family:Arial,sans-serif;
+  cursor:pointer;
+}
+.search button {
+  border:0;
+  border-radius:9px;
+  padding:8px 12px;
+  background:var(--pink);
+  color:var(--ink);
+  font-weight:bold;
+}
+.pages {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:9px;
+}
+.page {
+  min-width:0;
+  min-height:275px;
+  padding:13px;
+  background:var(--white);
+  border-radius:11px;
+  border:1px solid #f5d5df;
+}
+.small {
+  font: bold 10px Arial,sans-serif;
+  letter-spacing:1px;
+  color:var(--muted);
+}
+.word {
+  font-size:clamp(20px,5vw,29px);
+  overflow-wrap:anywhere;
+  margin:12px 0;
+  color:var(--ink);
+}
+.line {
+  height:1px;
+  background:#f2cad8;
+  margin:15px 0;
+}
+.searched {
+  font:12px Arial,sans-serif;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.tabs {
+  display:flex;
+  gap:4px;
+  margin-bottom:12px;
+}
+.tab {
+  flex:1;
+  min-width:0;
+  padding:9px 2px;
+  border:0;
+  border-radius:7px;
+  background:#FCE3EC;
+  color:var(--ink);
+  font-size:11px;
+  font-weight:bold;
+}
+.tab.active {
+  background:var(--pink);
+  box-shadow:inset 0 0 0 1px #efa9c1;
+}
+.panel {
+  font:13px/1.5 Arial,sans-serif;
+  color:var(--ink);
+  overflow-wrap:anywhere;
+}
+.panel h4 {
+  margin:5px 0;
+  font-size:11px;
+  letter-spacing:1px;
+  color:var(--muted);
+}
+.definition {
+  margin-bottom:12px;
+}
+.definition strong {
+  display:block;
+  margin-bottom:4px;
+}
+.synonym {
+  padding:8px 9px;
+  margin:6px 0;
+  border-radius:7px;
+  background:#FCE3EC;
+}
+.example {
+  padding:8px 0;
+  border-bottom:1px solid #f2cad8;
+}
+.example .translation {
+  color:var(--muted);
+  margin-top:3px;
+}
+.status {
+  margin-top:9px;
+  font:11px Arial,sans-serif;
+  color:var(--muted);
+  min-height:15px;
+}
+.footer {
+  display:flex;
+  justify-content:space-between;
+  margin-top:12px;
+  color:var(--muted);
+  font:10px Arial,sans-serif;
+}
+@media(max-width:390px) {
+  body {padding:7px;}
+  .widget {padding:9px;}
+  .page {padding:9px;min-height:260px;}
+  .tab {font-size:10px;}
+}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="top">
+    <span>♡ PINK DICTIONARY</span>
+    <span>ESPAÑOL ↔ ENGLISH</span>
+  </div>
+
+  <form class="search" id="searchForm">
+    <input id="query" type="text" placeholder="Escribe una palabra..." autocomplete="off" required>
+    <button type="submit">Buscar</button>
+  </form>
+
+  <div class="pages">
+    <section class="page">
+      <div class="small">01 — ESPAÑOL</div>
+      <div class="word" id="spanishWord">—</div>
+      <div class="line"></div>
+      <div class="small">02 — ENGLISH</div>
+      <div class="word" id="englishWord">—</div>
+      <div class="line"></div>
+      <div class="small">PALABRA BUSCADA</div>
+      <p class="searched" id="searchedWord">—</p>
+    </section>
+
+    <section class="page">
+      <div class="tabs">
+        <button class="tab active" data-tab="word">Palabra</button>
+        <button class="tab" data-tab="examples">Ejemplos</button>
+        <button class="tab" data-tab="synonyms">Sinónimos</button>
+      </div>
+      <div class="panel" id="panel">
+        <h4>SIGNIFICADO</h4>
+        <p>Busca una palabra para comenzar.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="footer">
+    <span>♡ MY PINK DICTIONARY</span>
+    <span>ENGLISH • SPANISH</span>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let currentEntry = null;
+let currentTab = "word";
+
+async function translate(text, from, to) {
+  const url = "https://api.mymemory.translated.net/get?q="
+    + encodeURIComponent(text)
+    + "&langpair=" + from + "|" + to;
+
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Translation unavailable");
+
+  const data = await response.json();
+  const result = data.responseData?.translatedText;
+
+  if (!result || data.responseStatus !== 200) {
+    throw new Error("Translation unavailable");
+  }
+  return result;
+}
+
+async function getEnglishEntry(word) {
+  const url = "https://api.dictionaryapi.dev/api/v2/entries/en/"
+    + encodeURIComponent(word);
+
+  const response = await fetch(url);
+  if (!response.ok) return null;
+
+  const data = await response.json();
+  return Array.isArray(data) ? data : null;
+}
+
+function extractEntry(data) {
+  const definitions = [];
+  const examples = [];
+  const synonyms = new Set();
+
+  data.forEach(entry => {
+    (entry.meanings || []).forEach(meaning => {
+      (meaning.definitions || []).forEach(item => {
+        if (item.definition) definitions.push(item.definition);
+        if (item.example) examples.push(item.example);
+        (item.synonyms || []).forEach(s => synonyms.add(s));
+      });
+
+      (meaning.synonyms || []).forEach(s => synonyms.add(s));
+    });
+  });
+
+  return {
+    definitions:[...new Set(definitions)].slice(0,5),
+    examples:[...new Set(examples)].slice(0,5),
+    synonyms:[...synonyms].slice(0,12)
+  };
+}
+
+function renderTab() {
+  if (!currentEntry) return;
+
+  const panel = $("panel");
+  panel.innerHTML = "";
+
+  if (currentTab === "word") {
+    const heading = document.createElement("h4");
+    heading.textContent = "SIGNIFICADO";
+    panel.appendChild(heading);
+
+    const es = document.createElement("div");
+    es.className = "definition";
+    const esTitle = document.createElement("strong");
+    esTitle.textContent = "Español";
+    es.appendChild(esTitle);
+    es.appendChild(document.createTextNode(currentEntry.definitionEs));
+    panel.appendChild(es);
+
+    const divider = document.createElement("div");
+    divider.className = "line";
+    panel.appendChild(divider);
+
+    const en = document.createElement("div");
+    en.className = "definition";
+    const enTitle = document.createElement("strong");
+    enTitle.textContent = "English";
+    en.appendChild(enTitle);
+    en.appendChild(document.createTextNode(currentEntry.definitionEn));
+    panel.appendChild(en);
+  }
+
+  if (currentTab === "examples") {
+    const heading = document.createElement("h4");
+    heading.textContent = "EJEMPLOS";
+    panel.appendChild(heading);
+
+    if (!currentEntry.examples.length) {
+      panel.append("No hay ejemplos disponibles para esta palabra.");
+    }
+
+    currentEntry.examples.forEach(example => {
+      const block = document.createElement("div");
+      block.className = "example";
+
+      const original = document.createElement("div");
+      original.textContent = example.original;
+      block.appendChild(original);
+
+      const translated = document.createElement("div");
+      translated.className = "translation";
+      translated.textContent = example.translation;
+      block.appendChild(translated);
+
+      panel.appendChild(block);
+    });
+  }
+
+  if (currentTab === "synonyms") {
+    const heading = document.createElement("h4");
+    heading.textContent = "SINÓNIMOS";
+    panel.appendChild(heading);
+
+    if (!currentEntry.synonyms.length) {
+      panel.append("No se encontraron sinónimos disponibles.");
+    }
+
+    currentEntry.synonyms.forEach(word => {
+      const item = document.createElement("div");
+      item.className = "synonym";
+      item.textContent = word;
+      panel.appendChild(item);
+    });
+  }
+}
+
+async function searchWord(raw) {
+  const input = raw.trim();
+  if (!input) return;
+
+  $("status").textContent = "Buscando...";
+  $("searchedWord").textContent = input;
+  $("spanishWord").textContent = "…";
+  $("englishWord").textContent = "…";
+  $("panel").textContent = "Consultando diccionario...";
+
+  try {
+    // Primero comprobamos si la palabra existe en inglés.
+    let englishWord = input;
+    let englishData = await getEnglishEntry(input);
+    let isEnglish = !!englishData;
+
+    // Si no aparece en inglés, intentamos traducirla desde español.
+    if (!isEnglish) {
+      englishWord = await translate(input, "es", "en");
+      englishData = await getEnglishEntry(englishWord);
+    }
+
+    if (!englishData) {
+      throw new Error("No encontramos una entrada para esa palabra.");
+    }
+
+    const info = extractEntry(englishData);
+    const mainDefinition = info.definitions[0] || "No hay definición disponible.";
+    const spanishDefinition = await translate(mainDefinition, "en", "es");
+
+    const spanishTranslation = isEnglish
+      ? await translate(input, "en", "es")
+      : input;
+
+    const englishTranslation = isEnglish
+      ? input
+      : englishWord;
+
+    const examples = await Promise.all(
+      info.examples.map(async sentence => {
+        try {
+          return {
+            original:sentence,
+            translation:await translate(sentence, "en", "es")
+          };
+        } catch {
+          return {original:sentence, translation:"Traducción no disponible."};
+        }
+      })
+    );
+
+    currentEntry = {
+      spanish:spanishTranslation,
+      english:englishTranslation,
+      definitionEs:spanishDefinition,
+      definitionEn:mainDefinition,
+      synonyms:info.synonyms,
+      examples
+    };
+
+    $("spanishWord").textContent = currentEntry.spanish;
+    $("englishWord").textContent = currentEntry.english;
+    $("status").textContent = "";
+    currentTab = "word";
+    updateButtons();
+    renderTab();
+
+  } catch (error) {
+    currentEntry = null;
+    $("spanishWord").textContent = "—";
+    $("englishWord").textContent = "—";
+    $("panel").textContent = "No pudimos encontrar esa palabra. Comprueba la escritura o inténtalo nuevamente.";
+    $("status").textContent = error.message || "Error de conexión.";
+  }
+}
+
+function updateButtons() {
+  document.querySelectorAll(".tab").forEach(button => {
+    button.classList.toggle("active", button.dataset.tab === currentTab);
+  });
+}
+
+document.querySelectorAll(".tab").forEach(button => {
+  button.addEventListener("click", () => {
+    currentTab = button.dataset.tab;
+    updateButtons();
+    renderTab();
+  });
+});
+
+$("searchForm").addEventListener("submit", event => {
+  event.preventDefault();
+  searchWord($("query").value);
+});
+</script>
+</body>
+</html>
